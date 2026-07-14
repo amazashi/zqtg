@@ -1,0 +1,98 @@
+name: Deploy to Server
+
+# 推送到 main/master 自动部署；也可在 Actions 页手动 Run workflow
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "backend/**"
+      - "deploy/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup SSH key
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SSH_PRIVATE_KEY:-}" ] || [ -z "${SSH_HOST:-}" ]; then
+            echo "Missing secrets: SSH_PRIVATE_KEY and SSH_HOST are required."
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          # 支持多行私钥
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          PORT="${SSH_PORT:-22}"
+          # known_hosts
+          ssh-keyscan -p "$PORT" -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null || \
+            ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          echo "SSH ready for ${SSH_HOST}:${PORT}"
+
+      - name: Rsync backend to server
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          APP_PATH: ${{ secrets.APP_PATH }}
+        run: |
+          set -euo pipefail
+          USER="${SSH_USER:-ubuntu}"
+          PORT="${SSH_PORT:-22}"
+          PATH_APP="${APP_PATH:-/var/www/zhongqiao}"
+          SSH_OPTS="-p ${PORT} -i ~/.ssh/id_deploy -o IdentitiesOnly=yes"
+
+          echo "==> rsync to ${USER}@${SSH_HOST}:${PATH_APP}"
+          # 确保远端目录存在
+          ssh $SSH_OPTS "${USER}@${SSH_HOST}" "mkdir -p '${PATH_APP}' '${PATH_APP}/storage' '${PATH_APP}/bootstrap/cache'"
+
+          rsync -az --delete \
+            -e "ssh ${SSH_OPTS}" \
+            --exclude='.env' \
+            --exclude='vendor/' \
+            --exclude='node_modules/' \
+            --exclude='database/database.sqlite' \
+            --exclude='storage/logs/' \
+            --exclude='storage/framework/cache/data/' \
+            --exclude='storage/framework/sessions/' \
+            --exclude='storage/framework/views/' \
+            --exclude='storage/app/public/' \
+            --exclude='bootstrap/cache/*.php' \
+            --exclude='.git/' \
+            ./backend/ "${USER}@${SSH_HOST}:${PATH_APP}/"
+
+          rsync -az \
+            -e "ssh ${SSH_OPTS}" \
+            ./deploy/remote-update.sh "${USER}@${SSH_HOST}:${PATH_APP}/deploy-remote-update.sh"
+
+          ssh $SSH_OPTS "${USER}@${SSH_HOST}" "chmod +x '${PATH_APP}/deploy-remote-update.sh'"
+
+      - name: Remote update (composer / migrate / cache)
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          APP_PATH: ${{ secrets.APP_PATH }}
+        run: |
+          set -euo pipefail
+          USER="${SSH_USER:-ubuntu}"
+          PORT="${SSH_PORT:-22}"
+          PATH_APP="${APP_PATH:-/var/www/zhongqiao}"
+          SSH_OPTS="-p ${PORT} -i ~/.ssh/id_deploy -o IdentitiesOnly=yes"
+
+          ssh $SSH_OPTS "${USER}@${SSH_HOST}" \
+            "APP_DIR='${PATH_APP}' bash '${PATH_APP}/deploy-remote-update.sh'"

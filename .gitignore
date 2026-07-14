@@ -1,0 +1,28 @@
+# 根仓库忽略
+*.tar.gz
+.DS_Store
+Thumbs.db
+.tmp/
+.tools/
+vite-project/
+admin/
+web/
+_scrape/
+docs/_extracted/
+docs/学校环境(1).zip
+backend/vendor/
+backend/node_modules/
+backend/.env
+backend/database/database.sqlite
+backend/storage/logs/*
+backend/storage/framework/cache/data/*
+backend/storage/framework/sessions/*
+backend/storage/framework/views/*
+backend/bootstrap/cache/*.php
+.idea/
+.vscode/
+# 部署密钥切勿提交
+deploy_key
+deploy_key.pub
+*_deploy_key
+*_deploy_key.pub
